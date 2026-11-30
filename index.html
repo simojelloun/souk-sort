@@ -424,7 +424,12 @@
     try {
       const C = window.CrazyGames && window.CrazyGames.SDK;
       if (!C) return;
-      await C.init();
+      // Hors de CrazyGames (ex. GitHub Pages), l'init met plusieurs secondes à répondre « disabled » :
+      // on ne l'attend pas, le jeu démarre tout de suite sans pub.
+      const h = location.hostname;
+      const onCG = h === "crazygames.com" || h.endsWith(".crazygames.com") || h === "localhost" || h === "127.0.0.1";
+      if (!onCG) return;
+      await Promise.race([C.init(), new Promise((_, rej) => setTimeout(() => rej(new Error("timeout")), 10000))]);
       if (C.environment === "disabled") return;
       SDK = C; document.body.classList.add("has-ads");
       sdkMute = !!(C.game.settings && C.game.settings.muteAudio);
