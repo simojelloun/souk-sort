@@ -1,9 +1,11 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Souk Sort</title>
+<!-- SDK CrazyGames (le jeu fonctionne aussi sans, ex. sur GitHub Pages) -->
+<script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Marcellus&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
 <style>
@@ -72,7 +74,7 @@
   button.ghost { background: rgba(255,255,255,.1); color: var(--cream); box-shadow: 0 4px 0 rgba(0,0,0,.4); border: 1px solid rgba(255,255,255,.2); }
 
   #board {
-    position: relative; z-index: 1; flex: 1; width: 100%; max-width: 760px; padding: 34px 16px 20px;
+    position: relative; z-index: 1; flex: 1; width: 100%; max-width: 1000px; padding: 34px 16px 20px;
     display: flex; flex-wrap: wrap; justify-content: center; align-content: center; gap: 44px 14px;
   }
   .stall { position: relative; width: calc(var(--s) + 20px); cursor: pointer;
@@ -156,9 +158,20 @@
   .toast.show { opacity: 1; transform: translate(-50%, 0); }
   footer { position: relative; z-index: 1; font-size: 12px; opacity: .55; padding: 6px 16px 16px; text-align: center; max-width: 480px; }
 
+  body:not(.has-ads) .tag { display: none; }
+  #adwait { position: fixed; inset: 0; z-index: 70; display: none; align-items: center; justify-content: center; background: rgba(10,4,20,.55); }
+  #adwait.show { display: flex; }
+  .spin { width: 46px; height: 46px; border-radius: 50%; border: 5px solid rgba(245,197,66,.25); border-top-color: var(--gold); animation: rot .8s linear infinite; }
+  @keyframes rot { to { transform: rotate(360deg); } }
+  #board { gap: 34px 14px; padding-top: 30px; }
+  @media (max-height: 620px) {
+    header { padding-top: 8px; } h1 { font-size: 28px; } .ornament { display: none; }
+    .pill { padding: 3px 10px; font-size: 13px; } .bar { padding-top: 8px; }
+    button { padding: 7px 12px; font-size: 13px; } footer { display: none; }
+    .hang { width: 30px; }
+  }
   @media (max-width: 440px) {
-    :root { --s: 38px; }
-    #board { gap: 40px 13px; padding-top: 30px; }
+    #board { gap: 34px 12px; }
     .bar { gap: 7px; }
     button { padding: 9px 9px; font-size: 12.5px; }
     button.ghost { padding: 9px 8px; }
@@ -271,20 +284,21 @@
   <h1>Souk Sort</h1>
   <div class="ornament"></div>
   <div class="hud">
-    <span class="pill">Niveau <b id="lvl">1</b></span>
-    <span class="pill">Coups <b id="moves">0</b></span>
+    <span class="pill"><span data-t="level"></span> <b id="lvl">1</b></span>
+    <span class="pill"><span data-t="moves"></span> <b id="moves">0</b></span>
     <span class="pill" id="coinPill">🪙 <b id="coins">0</b></span>
   </div>
 </header>
 <div class="bar">
-  <button id="undo" class="ad">↩ Annuler <span id="undoLeft">3</span><span class="tag" id="undoTag" hidden>PUB</span></button>
-  <button id="extra" class="ad">＋ Étal<span class="tag">PUB</span></button>
-  <button id="hint" class="ad">✦ Indice<span class="tag">PUB</span></button>
-  <button id="restart" class="ghost" title="Recommencer">⟳</button>
-  <button id="sound" class="ghost" title="Son">🔊</button>
+  <button id="undo" class="ad">↩ <span data-t="undo"></span> <span id="undoLeft">3</span><span class="tag" id="undoTag" hidden>▶</span></button>
+  <button id="extra" class="ad">＋ <span data-t="stall"></span><span class="tag">▶</span></button>
+  <button id="hint" class="ad">✦ <span data-t="hint"></span><span class="tag">▶</span></button>
+  <button id="restart" class="ghost">⟳</button>
+  <button id="sound" class="ghost">🔊</button>
 </div>
 <main id="board"></main>
-<footer>Touchez un étal pour prendre les objets du dessus, puis un autre pour les poser — sur un objet identique ou dans un étal vide.</footer>
+<footer id="foot" data-t="help"></footer>
+<div id="adwait" aria-hidden="true"><div class="spin"></div></div>
 
 <canvas id="fx"></canvas>
 <div id="overlay"><div class="card" id="card"></div></div>
@@ -401,12 +415,68 @@
   const CAP = 4;
 
   // ================= STOCKAGE =================
+  const $ = id => document.getElementById(id);
+  // ================= PLATEFORME CRAZYGAMES =================
+  // Sur CrazyGames : pubs, sauvegarde et événements passent par le SDK.
+  // Ailleurs (GitHub Pages, fichier local) : le SDK est « disabled » et le jeu marche sans pub.
+  let SDK = null, sdkMute = false, adMute = false;
+  async function initPlatform() {
+    try {
+      const C = window.CrazyGames && window.CrazyGames.SDK;
+      if (!C) return;
+      await C.init();
+      if (C.environment === "disabled") return;
+      SDK = C; document.body.classList.add("has-ads");
+      sdkMute = !!(C.game.settings && C.game.settings.muteAudio);
+      C.game.addSettingsChangeListener(st => { sdkMute = !!st.muteAudio; });
+    } catch (e) { SDK = null; }
+  }
+  const game = (fn, ...a) => { try { SDK && SDK.game[fn](...a); } catch {} };
+  // Pub vidéo : bloque le jeu pendant la requête, coupe le son seulement quand la pub démarre.
+  function showAd(type) {
+    return new Promise(resolve => {
+      if (!SDK) return resolve("none");
+      busy = true; $("adwait").classList.add("show");
+      const end = r => { adMute = false; $("adwait").classList.remove("show"); busy = false; resolve(r); };
+      try {
+        SDK.ad.requestAd(type, {
+          adStarted: () => { adMute = true; if (ac) ac.suspend && ac.suspend(); },
+          adFinished: () => { if (ac) ac.resume && ac.resume(); end("finished"); },
+          adError: e => { if (ac) ac.resume && ac.resume(); end("error:" + (e && e.code)); },
+        });
+      } catch { end("error"); }
+    });
+  }
   const store = {
-    get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } },
-    set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+    get(k, d) { try { const v = SDK ? SDK.data.getItem(k) : localStorage.getItem(k); return v === null || v === undefined ? d : JSON.parse(v); } catch { return d; } },
+    set(k, v) { try { const j = JSON.stringify(v); SDK ? SDK.data.setItem(k, j) : localStorage.setItem(k, j); } catch {} }
   };
-  let level = store.get("souk.level", 1);
-  let coins = store.get("souk.coins", 0);
+
+  // ================= TEXTES (anglais par défaut, français si l'appareil est en français) =================
+  const STR = {
+    en: { level: "Level", moves: "Moves", undo: "Undo", stall: "Stall", hint: "Hint",
+      help: "Tap a stall to pick up the top items, then tap another stall to drop them — onto a matching item or into an empty stall.",
+      win: "Mabrouk!", done: (l, m) => `Level ${l} completed in <b>${m}</b> moves`, next: "Next level ➜",
+      newStall: "New stall added!", stuck: "Stuck… try Undo or + Stall.", hintMsg: "Drop the items on the glowing stall ✦",
+      restart: "Restart", sound: "Sound",
+      names: ["Spices","Slipper","Teapot","Lantern","Orange","Olives","Mint","Honey","Evil eye","Tagine","Dates","Lemon"] },
+    fr: { level: "Niveau", moves: "Coups", undo: "Annuler", stall: "Étal", hint: "Indice",
+      help: "Touchez un étal pour prendre les objets du dessus, puis un autre pour les poser — sur un objet identique ou dans un étal vide.",
+      win: "Mabrouk !", done: (l, m) => `Niveau ${l} terminé en <b>${m}</b> coups`, next: "Niveau suivant ➜",
+      newStall: "Nouvel étal installé !", stuck: "Bloqué… essayez « Annuler » ou « ＋ Étal ».", hintMsg: "Posez les objets sur l'étal qui brille ✦",
+      restart: "Recommencer", sound: "Son",
+      names: ["Épices","Babouche","Théière","Lanterne","Orange","Olives","Menthe","Miel","Œil","Tajine","Dattes","Citron"] },
+  };
+  let T = STR.en;
+  function applyLang() {
+    let loc = "";
+    try { loc = (SDK && SDK.user.systemInfo && SDK.user.systemInfo.locale) || navigator.language || ""; } catch {}
+    T = /^fr/i.test(loc) ? STR.fr : STR.en;
+    document.documentElement.lang = T === STR.fr ? "fr" : "en";
+    document.querySelectorAll("[data-t]").forEach(el => { el.textContent = T[el.dataset.t]; });
+    $("restart").title = T.restart; $("sound").title = T.sound;
+  }
+  let level = 1, coins = 0;
   let stalls, history, selected, moves, undoLeft, extraUsed, busy = false;
 
   // ================= GÉNÉRATION & RÈGLES =================
@@ -467,14 +537,14 @@
   function audio() { if (!ac) { try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch { return null; } }
     if (ac.state === "suspended") ac.resume(); return ac; }
   function tone(freq, t0, dur, type = "sine", vol = .25, slide = 0) {
-    const a = audio(); if (!a || muted) return; const t = a.currentTime + t0;
+    const a = audio(); if (!a || muted || sdkMute || adMute) return; const t = a.currentTime + t0;
     const o = a.createOscillator(), g = a.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t); if (slide) o.frequency.exponentialRampToValueAtTime(freq * slide, t + dur);
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .008); g.gain.exponentialRampToValueAtTime(.0001, t + dur);
     o.connect(g).connect(a.destination); o.start(t); o.stop(t + dur + .05);
   }
   function noise(t0, dur, vol = .15, freq = 1200) {
-    const a = audio(); if (!a || muted) return; const t = a.currentTime + t0;
+    const a = audio(); if (!a || muted || sdkMute || adMute) return; const t = a.currentTime + t0;
     const buf = a.createBuffer(1, a.sampleRate * dur, a.sampleRate), d = buf.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
     const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
@@ -541,11 +611,34 @@
   }
 
   // ================= RENDU =================
-  const $ = id => document.getElementById(id), board = $("board");
+  const board = $("board");
+  // Calcule la taille des objets pour que tous les étals tiennent dans l'écran (ex. iframe 907x510)
+  function fit() {
+    if (!stalls) return;
+    const n = stalls.length, gx = 14, gy = 34;
+    const W = Math.min(innerWidth, 1000) - 32;
+    const H = Math.max(180, innerHeight - board.getBoundingClientRect().top - (($("foot").offsetHeight || 0)) - 46);
+    let best = -1, bestCols = n;
+    for (let r = 1; r <= n; r++) {
+      const cols = Math.ceil(n / r);
+      if (r > 1 && Math.ceil(n / (r - 1)) === cols) continue;
+      const sw = (W - (cols - 1) * gx) / cols - 32;
+      const sh = ((H - (r - 1) * gy) / r - 51) / 4 - 4;
+      const sz = Math.min(sw, sh, 64);
+      if (sz > best) { best = sz; bestCols = Math.ceil(n / r); }
+    }
+    const sz = Math.max(24, Math.floor(best));
+    document.documentElement.style.setProperty("--s", sz + "px");
+    // lignes équilibrées : on limite la largeur du plateau au nombre de colonnes choisi
+    const rows = Math.ceil(n / bestCols), perRow = Math.ceil(n / rows);
+    board.style.maxWidth = (perRow * (sz + 20) + (perRow - 1) * gx + 32 + 6) + "px";
+  }
+  addEventListener("resize", () => fit());
   function start(lv) {
     level = lv; store.set("souk.level", level);
     stalls = generate(level); history = []; selected = null; moves = 0; undoLeft = 3; extraUsed = false; busy = false;
-    render({ enter: true });
+    render({ enter: true }); fit();
+    game("gameplayStart");
   }
   function render(o = {}) {
     $("lvl").textContent = level; $("moves").textContent = moves; $("coins").textContent = coins;
@@ -562,7 +655,7 @@
       let html = archSvg + '<div class="niche">';
       st.forEach((k, j) => {
         const cls = "item" + (j >= st.length - run ? " up" : "") + (o.landAt === i && j >= st.length - o.landN ? " land" : "");
-        html += `<div class="${cls}" title="${ITEMS[k].name}">${svgOf(k)}</div>`;
+        html += `<div class="${cls}" title="${T.names[k]}">${svgOf(k)}</div>`;
       });
       for (let j = st.length; j < CAP; j++) html += '<div class="slot"></div>';
       el.innerHTML = html + '</div><div class="base"></div>';
@@ -632,40 +725,40 @@
     const { kinds } = config(level), par = kinds * 2 + 2;
     const stars = moves <= par ? 3 : moves <= par * 1.5 ? 2 : 1;
     const gain = 10 + stars * 5;
+    game("gameplayStop");
+    if (level % 10 === 0) game("happytime");
     confetti(); sfx.win();
-    showCard(`<h2>Mabrouk !</h2>
+    showCard(`<h2>${T.win}</h2>
       <div class="stars">${starSvg}${starSvg}${starSvg}</div>
-      <p>Niveau ${level} terminé en <b>${moves}</b> coups</p>
+      <p>${T.done(level, moves)}</p>
       <div class="coinline" id="gain">+0 🪙</div><br>
-      <button id="next">Niveau suivant ➜</button>`);
+      <button id="next">${T.next}</button>`);
     document.querySelectorAll(".stars svg").forEach((s, i) =>
       setTimeout(() => { s.classList.add(i < stars ? "on" : "off");
         if (i < stars) { sfx.star(i); const c = center(s); burst(c.x, c.y, ["#f5c542","#fff3b0"], 14, 4); } }, 350 + i * 280));
     let shown = 0; const iv = setInterval(() => { shown = Math.min(gain, shown + 1); if (shown % 3 === 0) sfx.coin(); $("gain") && ($("gain").textContent = `+${shown} 🪙`);
       if (shown >= gain) clearInterval(iv); }, 40);
     coins += gain; store.set("souk.coins", coins);
-    $("next").onclick = () => { hideCard(); setTimeout(() => start(level + 1), 200);
+    $("next").onclick = async () => { hideCard();
+      if (level >= 3) await showAd("midgame"); // le SDK gère lui-même la fréquence (max 1 / 3 min)
+      setTimeout(() => start(level + 1), 200);
       $("coinPill").classList.remove("bump"); void $("coinPill").offsetWidth; $("coinPill").classList.add("bump"); };
   }
 
-  // ================= PUB RÉCOMPENSÉE (simulée — à remplacer par Poki / CrazyGames / AdMob) =================
-  function rewardedAd(label, cb) {
-    busy = true; sfx.ad();
-    showCard(`<h2>Publicité</h2><p>Une pub récompensée s'affichera ici<br>pour obtenir : <b>${label}</b></p>
-      <div class="adbox">ESPACE PUB</div><div class="progress"><i id="adp"></i></div>`);
-    requestAnimationFrame(() => { const p = $("adp"); p.style.transitionDuration = "2.5s"; p.style.width = "100%"; });
-    setTimeout(() => { hideCard(); busy = false; cb(); }, 2600);
-  }
+  // ================= PUB RÉCOMPENSÉE =================
+  // La récompense est toujours donnée, même si la pub échoue (pas de pub, adblock, Basic Launch) :
+  // CrazyGames refuse les boutons de récompense « sans effet ».
+  async function rewardedAd(cb) { await showAd("rewarded"); cb(); }
   $("undo").onclick = () => {
     if (!history.length || busy) return;
     const go = () => { stalls = history.pop(); selected = null; render(); };
-    if (undoLeft > 0) { undoLeft--; go(); } else rewardedAd("3 annulations", () => { undoLeft = 2; go(); });
+    if (undoLeft > 0) { undoLeft--; go(); } else rewardedAd(() => { undoLeft = 2; go(); });
   };
   $("extra").onclick = () => {
     if (extraUsed || busy) return;
-    rewardedAd("un étal en plus", () => { extraUsed = true; stalls.push([]); history = []; selected = null; render();
+    rewardedAd(() => { extraUsed = true; stalls.push([]); history = []; selected = null; render();
       const el = stallEl(stalls.length - 1); el.classList.add("enter"); const c = center(el); burst(c.x, c.y, ["#f5c542","#fff3b0","#127a74"], 24, 5);
-      toast("Nouvel étal installé !"); });
+      fit(); toast(T.newStall); });
   };
   $("hint").onclick = () => {
     if (busy) return;
@@ -674,9 +767,9 @@
       outer: for (let a = 0; a < stalls.length; a++) for (let b = 0; b < stalls.length; b++)
         if (canMove(stalls, a, b) && stalls[b].length) { mv = [a, b]; break outer; }
     }
-    if (!mv) { toast("Bloqué… essayez « Annuler » ou « ＋ Étal »."); return; }
-    rewardedAd("un indice", () => { selected = mv[0]; render(); stallEl(mv[1]).classList.add("hint");
-      toast("Posez les objets sur l'étal qui brille ✦"); });
+    if (!mv) { toast(T.stuck); return; }
+    rewardedAd(() => { selected = mv[0]; render(); stallEl(mv[1]).classList.add("hint");
+      toast(T.hintMsg); });
   };
   $("restart").onclick = () => { if (!busy) start(level); };
   $("sound").onclick = () => { muted = !muted; store.set("souk.muted", muted); syncSoundBtn(); if (!muted) sfx.pick(); };
@@ -688,7 +781,16 @@
     clearTimeout(tt); tt = setTimeout(() => t.classList.remove("show"), 2400); }
   function vibrate(p) { try { navigator.vibrate && navigator.vibrate(p); } catch {} }
 
-  start(level);
+  (async () => {
+    applyLang();
+    await initPlatform();
+    game("loadingStart");
+    applyLang();
+    level = store.get("souk.level", 1); coins = store.get("souk.coins", 0);
+    muted = store.get("souk.muted", false); syncSoundBtn();
+    start(level);
+    game("loadingStop");
+  })();
 })();
 </script>
 </body>
